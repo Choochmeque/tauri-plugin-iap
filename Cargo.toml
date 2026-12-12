@@ -25,14 +25,14 @@ swift-bridge = { version = "0.1", features = ["async"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 base64 = "0.23"
 nt-time = { version = "0.15", default-features = false, features = ["std"] }
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Collections",
     "Services_Store",
     "System",
     "Win32_UI_Shell",
 ] }
-windows-collections = "0.3"
+windows-collections = "0.101"
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }
