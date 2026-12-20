@@ -13,7 +13,7 @@ use windows::{
         StoreConsumableStatus, StoreContext, StoreDurationUnit, StoreLicense, StorePrice,
         StoreProduct, StorePurchaseProperties, StorePurchaseStatus,
     },
-    Win32::UI::Shell::IInitializeWithWindow,
+    Win32::{Foundation::HWND, UI::Shell::IInitializeWithWindow},
 };
 use windows_collections::IIterable;
 
@@ -77,9 +77,9 @@ fn iso_period(value: u32, unit: StoreDurationUnit) -> String {
 /// purchases the Store returns a non-empty `$0`-style placeholder in
 /// `FormattedRecurrencePrice`, which would silently collapse the price to 0.
 fn recurring_formatted_price(price: &StorePrice) -> windows::core::Result<String> {
-    let recurrence = price.FormattedRecurrencePrice()?.to_string();
+    let recurrence = price.FormattedRecurrencePrice()?.to_string_lossy();
     if recurrence.trim().is_empty() {
-        Ok(price.FormattedBasePrice()?.to_string())
+        Ok(price.FormattedBasePrice()?.to_string_lossy())
     } else {
         Ok(recurrence)
     }
@@ -175,7 +175,7 @@ impl<R: Runtime> Iap<R> {
             // Cast the WinRT object to IInitializeWithWindow and initialize it with your HWND
             let init = context.cast::<IInitializeWithWindow>()?;
             unsafe {
-                init.Initialize(hwnd)?;
+                init.Initialize(HWND(hwnd.0))?;
             }
 
             *context_guard = Some(context);
@@ -189,11 +189,11 @@ impl<R: Runtime> Iap<R> {
 
     /// Convert Windows `DateTime` to Unix timestamp in milliseconds.
     ///
-    /// `Foundation::DateTime::UniversalTime` and Windows `FILETIME` share the
+    /// `Foundation::DateTime::universal_time` and Windows `FILETIME` share the
     /// same representation (100-nanosecond ticks since 1601-01-01 UTC).
     #[allow(clippy::cast_sign_loss)]
     fn datetime_to_unix_millis(datetime: DateTime) -> i64 {
-        FileTime::new(datetime.UniversalTime as u64).to_unix_time_millis()
+        FileTime::new(datetime.universal_time as u64).to_unix_time_millis()
     }
 
     /// Emit an event to the frontend (equivalent to `iOS`/Android `trigger` method).
@@ -244,14 +244,14 @@ impl<R: Runtime> Iap<R> {
                 .GetCustomerCollectionsIdAsync(&ticket, &user_id)
                 .and_then(|op| op.join())?
         };
-        Ok(key.to_string())
+        Ok(key.to_string_lossy())
     }
 
     /// Developer-defined product id exposed by Microsoft Store as `InAppOfferToken`.
     /// This is the identifier callers see across all platforms — Microsoft-generated
     /// `StoreId` and `SkuStoreId` values stay internal to this module.
     fn app_product_id(store_product: &StoreProduct) -> crate::Result<String> {
-        let product_id = store_product.InAppOfferToken()?.to_string();
+        let product_id = store_product.InAppOfferToken()?.to_string_lossy();
         if product_id.trim().is_empty() {
             return Err(reject(
                 "missingProductId",
@@ -352,12 +352,12 @@ impl<R: Runtime> Iap<R> {
     ) -> crate::Result<Product> {
         let product_id = Self::app_product_id(store_product)?;
 
-        let title = store_product.Title()?.to_string();
+        let title = store_product.Title()?.to_string_lossy();
 
-        let description = store_product.Description()?.to_string();
+        let description = store_product.Description()?.to_string_lossy();
 
         let price = store_product.Price()?;
-        let currency_code = price.CurrencyCode()?.to_string();
+        let currency_code = price.CurrencyCode()?.to_string_lossy();
         // For subscriptions, use the recurring (post-trial) price so the
         // displayed string and parsed micros reflect the real charge even
         // when the customer is currently trial-eligible. For one-time
@@ -367,7 +367,7 @@ impl<R: Runtime> Iap<R> {
         let product_formatted_price = if product_type == "subs" {
             recurring_formatted_price(&price)?
         } else {
-            price.FormattedBasePrice()?.to_string()
+            price.FormattedBasePrice()?.to_string_lossy()
         };
         let product_price_micros = formatted_price_to_micros(&product_formatted_price);
 
@@ -390,11 +390,11 @@ impl<R: Runtime> Iap<R> {
                     continue;
                 };
 
-                let sku_id = sku.StoreId()?.to_string();
+                let sku_id = sku.StoreId()?.to_string_lossy();
                 let sku_price = sku.Price()?;
                 let sku_formatted = recurring_formatted_price(&sku_price)?;
                 let sku_micros = formatted_price_to_micros(&sku_formatted);
-                let sku_current_formatted = sku_price.FormattedPrice()?.to_string();
+                let sku_current_formatted = sku_price.FormattedPrice()?.to_string_lossy();
                 let sku_current_micros = formatted_price_to_micros(&sku_current_formatted);
 
                 let billing_period = info.BillingPeriod()?;
@@ -493,7 +493,7 @@ impl<R: Runtime> Iap<R> {
             })?;
         let product =
             Self::convert_store_product_to_product(&store_product, &payload.product_type)?;
-        let store_id = store_product.StoreId()?.to_string();
+        let store_id = store_product.StoreId()?.to_string_lossy();
 
         // Create purchase properties if we have an offer token (for subscriptions).
         // The offer_token is a SKU StoreId (e.g. `9NXXXX/000N`) which targets a specific SKU.
@@ -638,8 +638,8 @@ impl<R: Runtime> Iap<R> {
         license: &StoreLicense,
         product_type: &str,
     ) -> crate::Result<Purchase> {
-        let product_id = license.InAppOfferToken()?.to_string();
-        let sku_store_id = license.SkuStoreId()?.to_string();
+        let product_id = license.InAppOfferToken()?.to_string_lossy();
+        let sku_store_id = license.SkuStoreId()?.to_string_lossy();
         // ReportConsumableFulfillmentAsync needs the product StoreId, which is
         // the prefix of the SKU StoreId returned by the license.
         let store_id = Self::store_id_from_sku_store_id(&sku_store_id).to_string();
@@ -743,7 +743,7 @@ impl<R: Runtime> Iap<R> {
 
             let is_active = license.IsActive()?;
             let expiration_time = Self::datetime_to_unix_millis(license.ExpirationDate()?);
-            let sku_store_id = license.SkuStoreId()?.to_string();
+            let sku_store_id = license.SkuStoreId()?.to_string_lossy();
             let store_id = Self::store_id_from_sku_store_id(&sku_store_id).to_string();
 
             let purchase_time = if product_type == "subs" && expiration_time > 0 {
@@ -798,7 +798,7 @@ mod tests {
         // Unix epoch: January 1, 1970 00:00:00 UTC
         // In Windows ticks: 116444736000000000 (100-nanosecond intervals since Jan 1, 1601)
         let datetime = DateTime {
-            UniversalTime: 116_444_736_000_000_000,
+            universal_time: 116_444_736_000_000_000,
         };
         let result = Iap::<tauri::Wry>::datetime_to_unix_millis(datetime);
         assert_eq!(result, 0);
@@ -810,7 +810,7 @@ mod tests {
         // Unix timestamp: 1699920000000 ms
         // Windows ticks: 133445856000000000
         let datetime = DateTime {
-            UniversalTime: 133_445_856_000_000_000,
+            universal_time: 133_445_856_000_000_000,
         };
         let result = Iap::<tauri::Wry>::datetime_to_unix_millis(datetime);
         assert_eq!(result, 1_699_920_000_000);
@@ -822,7 +822,7 @@ mod tests {
         // January 1, 1969 00:00:00 UTC
         // Windows ticks: 116413200000000000
         let datetime = DateTime {
-            UniversalTime: 116_413_200_000_000_000,
+            universal_time: 116_413_200_000_000_000,
         };
         let result = Iap::<tauri::Wry>::datetime_to_unix_millis(datetime);
         assert!(result < 0);
@@ -834,7 +834,7 @@ mod tests {
         // Unix timestamp: 946684800000 ms
         // Windows ticks: 125911584000000000
         let datetime = DateTime {
-            UniversalTime: 125_911_584_000_000_000,
+            universal_time: 125_911_584_000_000_000,
         };
         let result = Iap::<tauri::Wry>::datetime_to_unix_millis(datetime);
         assert_eq!(result, 946_684_800_000);
@@ -844,7 +844,7 @@ mod tests {
     fn test_datetime_to_unix_millis_precision() {
         // Sub-second precision is preserved down to milliseconds.
         let datetime = DateTime {
-            UniversalTime: 116_444_736_000_000_000 + 5_000_000, // epoch + 500ms in 100-ns ticks
+            universal_time: 116_444_736_000_000_000 + 5_000_000, // epoch + 500ms in 100-ns ticks
         };
         let result = Iap::<tauri::Wry>::datetime_to_unix_millis(datetime);
         assert_eq!(result, 500);
@@ -854,7 +854,7 @@ mod tests {
     fn test_datetime_to_unix_millis_one_second_after_epoch() {
         // 1 second after Unix epoch
         let datetime = DateTime {
-            UniversalTime: 116_444_736_000_000_000 + 10_000_000, // epoch + 1 second in 100-ns ticks
+            universal_time: 116_444_736_000_000_000 + 10_000_000, // epoch + 1 second in 100-ns ticks
         };
         let result = Iap::<tauri::Wry>::datetime_to_unix_millis(datetime);
         assert_eq!(result, 1000);
@@ -865,7 +865,7 @@ mod tests {
         // January 1, 2100 00:00:00 UTC
         // Windows ticks: 157766880000000000
         let datetime = DateTime {
-            UniversalTime: 157_766_880_000_000_000,
+            universal_time: 157_766_880_000_000_000,
         };
         let result = Iap::<tauri::Wry>::datetime_to_unix_millis(datetime);
         // Should be approximately 4102444800000 ms
